@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Bánh sinh nhật — Thổi nến (Interactive)</title>
+  <style>
+    html,body{height:100%;margin:0;background:linear-gradient(180deg,#fdf6e3,#ffeedd);font-family:system-ui,Segoe UI,Roboto,Helvetica,Arial}
+    .wrap{height:100%;display:flex;align-items:center;justify-content:center;flex-direction:column}
+    canvas{border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,0.15)}
+    .hint{margin-top:16px;color:#4a4a4a;font-size:14px}
+    .controls{margin-top:8px;display:flex;gap:8px}
+    button{background:#3b82f6;color:#fff;border:0;padding:8px 12px;border-radius:8px;cursor:pointer}
+    button.secondary{background:#e5e7eb;color:#111}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <canvas id="c" width="760" height="520"></canvas>
+    <div class="hint">Click vào bánh hoặc nhấn phím <strong>Space</strong> để thổi nến.</div>
+    <div class="controls">
+      <button id="reset">Đặt lại</button>
+      <button id="randomize" class="secondary">Đổi màu bánh</button>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width; const H = canvas.height;
+
+  // Cake appearance settings (easy to change)
+  let cake = {
+    x: W/2, y: H*0.68, width:420, height:180,
+    baseColor: '#f7c6b8', icingColor: '#fff3f5', plateColor: '#f0f0f0'
+  };
+
+  const candleCount = 6;
+  const candles = [];
+  let blowStrength = 0; // used for extinguishing
+  const windParticles = [];
+  const smokeParticles = [];
+
+  function initCandles(){
+    candles.length = 0;
+    // place candles on top layer (smallest, topmost)
+    const topLayerWidth = cake.width * 0.6;
+    const spacing = topLayerWidth / (candleCount + 1);
+    const baseX = cake.x - topLayerWidth/2;
+    const cy = cake.y - cake.height - 6; // a bit above the top of cake
+    for(let i=0;i<candleCount;i++){
+      const cx = baseX + spacing*(i+1);
+      candles.push({x:cx,y:cy,width:12,height:40,lit:true,flameScale:1, color: randomCandColor()});
+    }
+  }
+
+  function randomCandColor(){
+    const colors = ['#ff6b6b','#ffb86b','#ffd56b','#a3e635','#6be7ff','#b38bff'];
+    return colors[Math.floor(Math.random()*colors.length)];
+  }
+
+  function drawRoundRect(x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r, y);
+    ctx.arcTo(x+w, y, x+w, y+h, r);
+    ctx.arcTo(x+w, y+h, x, y+h, r);
+    ctx.arcTo(x, y+h, x, y, r);
+    ctx.arcTo(x, y, x+w, y, r);
+    ctx.closePath();
+  }
+
+  function drawCake(){
+    // plate
+    ctx.fillStyle = cake.plateColor;
+    drawRoundRect(cake.x - cake.width/2 - 20, cake.y + cake.height/2 - 6, cake.width + 40, 26, 14);
+    ctx.fill();
+
+    // 3 layers (bottom -> top)
+    const layerH = cake.height / 3;
+    const widths = [cake.width * 0.6, cake.width * 0.8, cake.width];
+
+    for(let i=0;i<3;i++){
+      const w = widths[i];
+      const x = cake.x - w/2;
+      const y = cake.y - cake.height + i*layerH;
+
+      // layer body
+      ctx.fillStyle = cake.baseColor;
+      drawRoundRect(x, y, w, layerH, 16);
+      ctx.fill();
+
+      // icing on each layer
+      ctx.beginPath();
+      const top = y + 6;
+      ctx.moveTo(x, top);
+      const steps = 8;
+      for(let s=0;s<=steps;s++){
+        const t = s/steps;
+        const px = x + t*w;
+        const py = top + Math.sin(t*Math.PI*2 + 0.6)*10 + 4;
+        ctx.lineTo(px, py);
+      }
+      ctx.lineTo(x + w, top);
+      ctx.closePath();
+      ctx.fillStyle = cake.icingColor;
+      ctx.fill();
+    }
+
+    // small decoration lines over middle area
+    ctx.strokeStyle = 'rgba(0,0,0,0.06)';
+    ctx.lineWidth = 1;
+    for(let i=0;i<6;i++){
+      ctx.beginPath();
+      const sx = cake.x - cake.width/2 + 30 + i*60;
+      ctx.moveTo(sx, cake.y - cake.height/2 + 10);
+      ctx.lineTo(sx+12, cake.y - cake.height/2 + 26);
+      ctx.stroke();
+    }
+  }
+
+  function drawCandle(c){
+    // candle body
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(-c.width/2, 0, c.width, c.height);
+    // stripes
+    ctx.fillStyle = c.color;
+    ctx.fillRect(-c.width/2, 8, c.width, 6);
+    ctx.fillRect(-c.width/2, 28, c.width, 6);
+
+    // wick
+    ctx.fillStyle = '#2b2b2b';
+    ctx.fillRect(-1, -4, 2, 6);
+
+    // flame
+    if(c.lit){
+      const s = c.flameScale;
+      const fx = 0, fy = -8 - s*8;
+      ctx.beginPath();
+      ctx.moveTo(fx, fy + 10*s);
+      ctx.quadraticCurveTo(fx + 6*s, fy + 2*s, fx, fy - 12*s);
+      ctx.quadraticCurveTo(fx - 6*s, fy + 2*s, fx, fy + 10*s);
+      const grad = ctx.createLinearGradient(0, fy-20, 0, fy+10);
+      grad.addColorStop(0,'rgba(255,250,200,1)');
+      grad.addColorStop(0.3,'rgba(255,180,80,0.95)');
+      grad.addColorStop(1,'rgba(255,80,30,0.9)');
+      ctx.fillStyle = grad;
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  function emitWind(fromX, fromY, vx, vy){
+    for(let i=0;i<18;i++){
+      windParticles.push({x:fromX,y:fromY, vx: vx*(0.5+Math.random()*1.5), vy: vy*(0.5+Math.random()*1.5), life: 40 + Math.random()*20, r:4+Math.random()*6});
+    }
+  }
+
+  function emitSmoke(x,y){
+    for(let i=0;i<6;i++){
+      smokeParticles.push({x:x + (Math.random()-0.5)*8, y:y - 14, vx:(Math.random()-0.5)*0.4, vy:-0.3 - Math.random()*0.6, life:60 + Math.random()*40, alpha:1, r:6+Math.random()*8});
+    }
+  }
+
+  function updateParticles(){
+    for(let p of windParticles){
+      p.x += p.vx; p.y += p.vy; p.life -=1;
+    }
+    for(let i=windParticles.length-1;i>=0;i--) if(windParticles[i].life<=0) windParticles.splice(i,1);
+
+    for(let s of smokeParticles){
+      s.x += s.vx; s.y += s.vy; s.vy -= 0.005; s.life -=1; s.alpha = Math.max(0, s.life/100);
+    }
+    for(let i=smokeParticles.length-1;i>=0;i--) if(smokeParticles[i].life<=0) smokeParticles.splice(i,1);
+  }
+
+  function drawParticles(){
+    // wind
+    ctx.save();
+    for(let p of windParticles){
+      ctx.beginPath();
+      ctx.globalAlpha = Math.max(0, p.life/60);
+      ctx.ellipse(p.x, p.y, p.r, p.r*0.4, 0, 0, Math.PI*2);
+      ctx.fillStyle = 'rgba(120,170,255,0.25)';
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1; ctx.restore();
+
+    // smoke
+    for(let s of smokeParticles){
+      ctx.beginPath();
+      ctx.globalAlpha = s.alpha*0.9;
+      ctx.fillStyle = 'rgba(80,80,90,0.18)';
+      ctx.ellipse(s.x, s.y, s.r, s.r*0.6, 0, 0, Math.PI*2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  let t = 0;
+  function loop(){
+    t+=1;
+    ctx.clearRect(0,0,W,H);
+
+    // background subtle circles
+    for(let i=0;i<6;i++){
+      ctx.beginPath();
+      ctx.globalAlpha = 0.03;
+      ctx.fillStyle = '#ffffff';
+      ctx.ellipse(80+120*i,80+Math.sin((t+i)/40)*10,80,40,0,0,Math.PI*2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    drawCake();
+
+    // update candle flame scale when blowing
+    for(let c of candles){
+      if(c.lit){
+        // if there's strong wind near the candle, reduce flame
+        let nearbyWind = 0;
+        for(let p of windParticles){
+          const dx = p.x - c.x; const dy = p.y - (c.y-10);
+          const d2 = dx*dx+dy*dy;
+          if(d2 < 9000) nearbyWind += (1 - Math.sqrt(d2)/100);
+        }
+        // natural flicker
+        c.flameScale = Math.max(0.02, c.flameScale + (Math.sin((t + c.x)/8)*0.02) - nearbyWind*0.025 - (blowStrength? blowStrength*0.008:0));
+        if(c.flameScale < 0.08){ c.lit = false; emitSmoke(c.x, c.y); }
+      }
+    }
+
+    // draw candles
+    for(let c of candles) drawCandle(c);
+
+    updateParticles();
+    drawParticles();
+
+    // slowly reduce blow strength
+    if(blowStrength > 0) blowStrength = Math.max(0, blowStrength - 0.06);
+
+    requestAnimationFrame(loop);
+  }
+
+  // user interactions
+  canvas.addEventListener('click', e => {
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left; const my = e.clientY - rect.top;
+    triggerBlow(mx, my);
+  });
+
+  window.addEventListener('keydown', e => {
+    if(e.code === 'Space'){
+      e.preventDefault();
+      triggerBlow(cake.x, cake.y - cake.height - 8);
+    }
+  });
+
+  function triggerBlow(mx, my){
+    const vx = (cake.x - mx) * 0.06; const vy = (cake.y - cake.height - my) * 0.03;
+    blowStrength = 6 + Math.random()*6;
+    emitWind(mx, my, vx, vy);
+    // apply extra effect: push flame scales down more
+    for(let c of candles){
+      const dx = c.x - mx; const dy = c.y - my; const d = Math.sqrt(dx*dx+dy*dy);
+      if(d < 200){
+        c.flameScale -= Math.max(0.12, 0.28*(1 - d/200));
+      }
+    }
+  }
+
+  document.getElementById('reset').addEventListener('click', ()=>{
+    for(let c of candles){ c.lit = true; c.flameScale = 1; }
+    windParticles.length = 0; smokeParticles.length = 0; blowStrength = 0;
+  });
+
+  document.getElementById('randomize').addEventListener('click', ()=>{
+    cake.baseColor = '#'+Math.floor(Math.random()*16777215).toString(16).padStart(6,'0');
+    cake.icingColor = '#'+Math.floor(Math.random()*16777215).toString(16).padStart(6,'0');
+    initCandles();
+  });
+
+  // init
+  initCandles();
+  loop();
+})();
+</script>
+</body>
+</html>
